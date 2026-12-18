@@ -12,14 +12,20 @@ LETTERS = {
     "y": (1, 3, 4, 5, 6), "z": (1, 3, 5, 6),
 }
 LETTER_OF = {v: k for k, v in LETTERS.items()}
+# Numbers in the lower part of the cell, to finish a modifier sequence (NVDA+1 is space with dots 5 8, then dot 2).
+# No letter uses these shapes, since every letter has dot 1 or dot 4.
+LOWER_DIGITS = {(2,): "1", (2, 3): "2", (2, 5): "3", (2, 5, 6): "4", (2, 6): "5",
+                (2, 3, 5): "6", (2, 3, 5, 6): "7", (2, 3, 6): "8", (3, 5): "9", (3, 5, 6): "0"}
 
 HELP = "help"
 DEFAULT_BUTTON = "defaultButton"
 REFRESH = "refreshDisplay"
 FOCUS_MODE = "focusMode"
+TIME_DATE = "timeDate"
+STOP_SPEECH = "stopSpeech"
 COMPOSE = "compose"
 AUTO_SEND = "autoSend"
-SPECIAL = (HELP, DEFAULT_BUTTON, REFRESH, FOCUS_MODE, COMPOSE, AUTO_SEND)
+SPECIAL = (HELP, DEFAULT_BUTTON, REFRESH, FOCUS_MODE, COMPOSE, AUTO_SEND, TIME_DATE, STOP_SPEECH)
 
 # Space with these dots presses one key. (group, dots, key, words for the help list)
 CHORDS = [
@@ -42,9 +48,12 @@ CHORDS = [
     ("Windows and programs", (1, 5), "escape", "Escape (E)"),
     ("Windows and programs", (1, 3, 5, 6), "escape", "Escape (Z)"),
     ("Windows and programs", (2, 3, 4, 5), "alt+tab", "Alt+Tab, switch program (T)"),
+    ("Windows and programs", (2, 3, 4, 7), "NVDA+s", "Change the speech mode: talk, beeps, on demand or off, like NVDA+S (S with dot 7)"),
+    ("Windows and programs", (2, 3, 4, 5, 7), TIME_DATE, "Say the time, like NVDA+F12; press two or three times quickly for what NVDA+F12 says then (T with dot 7)"),
     ("Windows and programs", (1, 3, 4, 5), "control+tab", "Next tab or document, Control+Tab (N)"),
     ("Windows and programs", (1, 2, 3, 4), "control+shift+tab", "Previous tab or document, Control+Shift+Tab (P)"),
     ("Windows and programs", (2, 5, 6), "control+f4", "Close the tab or document, Control+F4"),
+    ("Windows and programs", (2, 5, 6, 7), "alt+f4", "Close the window, Alt+F4 (dots 2 5 6 with dot 7)"),
     ("Windows and programs", (1, 2, 5), "f1", "Help, F1 (H)"),
     ("Windows and programs", (1, 2, 4), FOCUS_MODE, "Switch between browse mode and focus mode, like NVDA+Space, on web pages and forms (F)"),
     ("Windows and programs", (1, 3, 5), "alt+downArrow", "Open a list or combo box (O)"),
@@ -52,6 +61,7 @@ CHORDS = [
     ("Windows and programs", (7,), "capsLock", "Caps Lock on or off"),
     ("Windows and programs", (1, 5, 7), DEFAULT_BUTTON, "Press the default button of the dialog, such as OK, wherever you are in it (E with dot 7)"),
     ("Editing", (1, 4, 5), "delete", "Delete (D)"),
+    ("Editing", (2, 7), "control+backspace", "Delete the word before the cursor, Control+Backspace (dot 2, the previous word, with dot 7)"),
     ("Editing", (1, 2, 3, 4, 5, 6, 7), "control+backspace", "Delete the word before the cursor, Control+Backspace (all seven dots, as in JAWS)"),
     ("Editing", (1, 3, 4, 6), "control+x", "Cut (X)"),
     ("Editing", (1, 4), "control+c", "Copy (C)"),
@@ -69,7 +79,7 @@ MODIFIERS = [(3, "control", "Control"), (7, "shift", "Shift"), (2, "alt", "Alt")
 FUNCTION_LETTERS = "abcdefghijkl"
 
 DOT_KEYS = {7: "backspace", 8: "enter"}
-WORD_BACKSPACE = (7, 8)  # dots 7 and 8 together, without space: Control+Backspace
+STOP_DOTS = (7, 8)  # dots 7 and 8 together, without space: stop speech
 
 # The JAWS layout for the four thumb keys, used only when it is switched on. Off by default, so the thumb keys keep
 # whatever NVDA and your own Input gestures give them now. Key names, left to right: the Standard HID braille driver
@@ -177,7 +187,10 @@ def finish(mods, dots, space):
         mods.append("control")
     if 7 in dots:
         mods.append("shift")
-    letter = LETTER_OF.get(tuple(d for d in dots if d <= 6))
+    cell = tuple(d for d in dots if d <= 6)
+    if not function and cell in LOWER_DIGITS:
+        return combine(mods, LOWER_DIGITS[cell])
+    letter = LETTER_OF.get(cell)
     if not letter:
         return None
     if function:
@@ -190,8 +203,8 @@ def decide(dots, space, typing, place):
     """What a braille gesture should press, as a key name, HELP, or None to leave it to NVDA.
     typing: the cursor is in a box where text is typed. place: "bar" on the menu bar, "menu" in a menu, otherwise ""."""
     if not space:
-        if dots == WORD_BACKSPACE:
-            return "control+backspace"
+        if dots == STOP_DOTS:
+            return STOP_SPEECH
         if place and dots == (7,):
             return "escape"
         if len(dots) == 1 and dots[0] in DOT_KEYS:
@@ -224,13 +237,13 @@ def help_html():
 <ul>
 <li>Dot 8 alone: Enter. Dot 7 alone: Backspace. In a box where you type, NVDA does these itself so your last word is not lost.</li>
 <li>Dot 7 alone in a menu: Escape, to back out.</li>
-<li>Dots 7 and 8 together: Control+Backspace, which deletes the word before the cursor. Space with all seven dots does the same.</li>
+<li>Dots 7 and 8 together: stop speech.</li>
 <li>A letter with dot 8: Control and that letter, such as dots 1 4 8 for Control+C.</li>
 <li>A letter with dot 7: Shift and that letter, outside text boxes. A letter with dots 7 and 8: Control+Shift and that letter.</li>
 </ul>
 %s
 <h2>Keys with Control, Alt, Shift, Windows or a function key</h2>
-<p>Press space with dot 8 and the dots of the modifiers you want, all together. You hear the modifiers. Let go, then press the key itself: a letter, dot 8 for Enter, dot 7 for Backspace, space alone, or any chord above, such as space with dot 6 for the right arrow.</p>
+<p>Press space with dot 8 and the dots of the modifiers you want, all together. You hear the modifiers. Let go, then press the key itself: a letter, a number in the lower part of the cell (dot 2 for 1, dots 2 3 for 2, and so on to dots 3 5 6 for 0), dot 8 for Enter, dot 7 for Backspace, space alone, or any chord above, such as space with dot 6 for the right arrow.</p>
 <ul>
 %s
 </ul>
@@ -250,7 +263,7 @@ def help_html():
 <li>Space with dot 1 and dot 4, or the up and down arrows: the line above or below.</li>
 <li>Space with dots 2 3 and dots 5 6, or Home and End: the start or end of the line. Space with L and space with dots 4 5 6, or Control+Home and Control+End: the start or end of all the text.</li>
 <li>Routing keys put the cursor on a cell, and the thumb keys pan as usual.</li>
-<li>Dot 7, or Backspace: delete the cell before the cursor. Space with D, or Delete: delete the cell under the cursor. Dots 7 and 8, or Control+Backspace: delete the word before the cursor.</li>
+<li>Dot 7, or Backspace: delete the cell before the cursor. Space with D, or Delete: delete the cell under the cursor. Space with dots 2 and 7, space with all seven dots, or Control+Backspace: delete the word before the cursor. Dots 7 and 8: stop speech.</li>
 <li>Space with dot 8: a new line, sent as Shift+Enter so a chat program does not send your message early.</li>
 <li>Space with E or Z, or Escape: cancel. Nothing is sent, and your text is kept for next time.</li>
 <li>Space with C, or space with all six dots: clear all the text in the box, to start a new message fresh. The box stays open.</li>

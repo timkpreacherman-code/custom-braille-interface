@@ -47,7 +47,18 @@ def load_prefs(force=False):
         pass
 
 
+def on_secure_screen():
+    """True on the Windows sign-in screen and other secure screens (such as User Account Control)."""
+    try:
+        import globalVars
+        return bool(globalVars.appArgs.secure)
+    except Exception:
+        return False
+
+
 def save_prefs():
+    if on_secure_screen():
+        return  # NVDA's settings on secure screens are read-only; changes last until the screen closes
     try:
         data = {}
         try:
@@ -344,6 +355,48 @@ def toggle_focus_mode(gesture):
         log.error("Custom Braille Interface: could not switch focus mode", exc_info=True)
 
 
+_time_presses = [0.0, 0]  # when the time chord was last pressed, and how many quick presses in a row before this one
+
+
+def say_time_or_date(gesture):
+    """Like NVDA+F12: the time, and on quick second and third presses whatever NVDA+F12 does then. The add-on makes a new command for each chord, so
+    NVDA cannot count the presses itself; the add-on counts them, with NVDA's own multiple-press time, and gives NVDA's
+    command that count."""
+    import time
+    import config
+    import globalCommands
+    now = time.time()
+    try:
+        timeout = config.conf["keyboard"]["multiPressTimeout"] / 1000.0
+    except Exception:
+        timeout = 0.5
+    count = _time_presses[1] + 1 if now - _time_presses[0] <= timeout else 0
+    _time_presses[0], _time_presses[1] = now, count
+    script = None
+    try:
+        # Whatever NVDA+F12 runs now: NVDA's own command, or an add-on's if one has taken the key (for example a third press).
+        script = scriptHandler.findScript(keyboardHandler.KeyboardInputGesture.fromName("NVDA+f12"))
+    except Exception:
+        log.debugWarning("could not look up NVDA+F12", exc_info=True)
+    if script is None:
+        script = getattr(globalCommands.commands, "script_dateTime", None)
+    if script is None or not hasattr(scriptHandler, "_lastScriptCount"):
+        press("NVDA+f12")
+        return
+    saved = scriptHandler._lastScriptCount
+    scriptHandler._lastScriptCount = count
+    try:
+        run_script(script, gesture)
+    finally:
+        scriptHandler._lastScriptCount = saved
+
+
+def stop_speech():
+    """Stop speech at once, as the Control key does."""
+    import speech
+    speech.cancelSpeech()
+
+
 def run_script(script, gesture):
     """Run one of NVDA's own commands, from inside the script NVDA is already running for this key."""
     try:
@@ -568,9 +621,29 @@ def type_in_focus_mode(gesture):
 COMPOSE_INTRO = ("Composing box. What you type shows on the braille display only and is not spoken until you send it. "
                  "Dot 8 sends.")
 COMPOSE_HELP = ("Composing. Dot 8 or Enter puts the text in, and sends it if send on dot 8 is on. Arrow keys, or space "
-                "with dots 3 and 6, 2 and 5, 1 and 4, move by cell, word and line. Dot 7 deletes, dots 7 8 delete a word. "
+                "with dots 3 and 6, 2 and 5, 1 and 4, move by cell, word and line. Dot 7 deletes, space with dots 2 and 7 deletes a word, dots 7 and 8 stop speech. "
                 "Space with dot 8 is a new line. Space with C, or with all six dots, clears all the text. Escape or space with E cancels, keeping "
-                "the text. Space with W turns buffer mode off.")
+                "the text. Space with W turns buffer mode off. Space with S and dot 7 changes the speech mode.")
+
+
+def quiet_speech():
+    """Turn speech off for a moment, so only the add-on's own message is heard. Gives back a function that turns
+    speech back to what it was."""
+    try:
+        import speech
+        from speech.speech import SpeechMode
+        before = speech.getState().speechMode
+        speech.setSpeechMode(SpeechMode.off)
+    except Exception:
+        log.debugWarning("could not quiet speech", exc_info=True)
+        return lambda: None
+
+    def restore():
+        try:
+            speech.setSpeechMode(before)
+        except Exception:
+            log.error("could not turn speech back on", exc_info=True)
+    return restore
 
 
 def say(text):
@@ -648,7 +721,8 @@ class ComposeView(object):
         return self.buffer.windowStartPos + index
 
 
-SENT_MESSAGE_DELAY_MS = 500  # wait for the typed text to go in and be echoed before saying it was entered
+SENT_MESSAGE_DELAY_MS = 600  # how long speech stays quiet after the text goes in, before saying it was entered
+SEND_ENTER_DELAY_MS = 300  # web and app text boxes need a moment to take in the typed text, or they ignore the Enter
 _sending = [False]  # while the composing box sends, NVDA's braille typing always uses contracted braille
 
 
@@ -707,6 +781,15 @@ def _roles():
 def api_focus():
     import api
     return api.getFocusObject()
+
+
+def is_password_box(obj):
+    """A box whose text is hidden, such as a password or PIN box. Its letters are never shown in a composing box."""
+    try:
+        _, S = _roles()
+        return S.PROTECTED in obj.states
+    except Exception:
+        return False
 
 
 def _input_help_on():
@@ -856,6 +939,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return self._run("Custom braille: buffer mode on or off", lambda g: self._toggle_always_compose())
         if key == keys.FOCUS_MODE:
             return self._run("Custom braille: switch between browse mode and focus mode", toggle_focus_mode)
+        if key == keys.STOP_SPEECH:
+            return self._run("Custom braille: stop speech", lambda g: stop_speech())
+        if key == keys.TIME_DATE:
+            return self._run("Custom braille: say the time, or the date when pressed twice", say_time_or_date)
         if key == keys.REFRESH:
             return self._run("Custom braille: send the computer's text to the braille display again", lambda g: refresh_display(True))
         if key == keys.DEFAULT_BUTTON:
@@ -911,6 +998,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     # ---- the composing box
     def _open_compose(self, first=None):
         """Open the composing box. first: the letter that opened it by itself (always compose), typed into it."""
+        if is_password_box(api_focus()):
+            say("Password box: type straight in, the composing box is not used here")
+            return
         try:
             finish_typed_word()
             had_text = not self._composer.is_empty()
@@ -970,16 +1060,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 "and open it again.")
             return
         self._close_compose("")
+        # Speech stays quiet while the text goes in and Enter is pressed (no echo of the words, nothing the program
+        # says), then only "Sent" or "Text entered" is spoken.
+        restore = quiet_speech()
+
+        def report(words):
+            restore()
+            say(words)
         try:
             send_composed(cells)
             self._composer.clear()
             load_prefs()
-            if PREFS["autoSend"]:
-                press("enter")  # key presses go to the program in order, so this comes after the text
-            done = "Sent" if PREFS["autoSend"] else "Text entered"
             import core
-            core.callLater(SENT_MESSAGE_DELAY_MS, lambda: say(done))  # after NVDA's echo of the typed words
+            if PREFS["autoSend"]:
+                core.callLater(SEND_ENTER_DELAY_MS, lambda: press("enter"))
+                core.callLater(SEND_ENTER_DELAY_MS + SENT_MESSAGE_DELAY_MS, lambda: report("Sent"))
+            else:
+                core.callLater(SENT_MESSAGE_DELAY_MS, lambda: report("Text entered"))
         except Exception:
+            restore()
             log.error("Custom Braille Interface: could not send the composed text", exc_info=True)
             say("Could not send. Your text is kept: space with W brings it back.")
 
@@ -1013,8 +1112,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 return self._run("Composing: send the text", lambda g: self._compose_send())
             if dots == (7,):
                 return edit(c.backspace, "delete the cell before the cursor")
-            if dots == (7, 8):
-                return edit(c.delete_word, "delete the word before the cursor")
+            if dots == keys.STOP_DOTS:
+                return self._run("Composing: stop speech", lambda g: stop_speech())
             mask = sum(1 << (d - 1) for d in dots if d <= 6)
             if mask:
                 return edit(lambda: c.type_cell(mask), "type")
@@ -1024,6 +1123,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                  (1,): (c.up, "line up"), (4,): (c.down, "line down"), (2, 3): (c.home, "start of the line"),
                  (5, 6): (c.end, "end of the line"), (1, 2, 3): (c.text_start, "start of the text"),
                  (4, 5, 6): (c.text_end, "end of the text"), (1, 4, 5): (c.delete, "delete the cell under the cursor"),
+                 (2, 7): (c.delete_word, "delete the word before the cursor"),
                  (1, 2, 3, 4, 5, 6, 7): (c.delete_word, "delete the word before the cursor")}
         if dots in moves:
             action, doc = moves[dots]
@@ -1040,6 +1140,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return self._run("Composing: clear all the text, to start again", clear)
         if dots == (2, 4, 5, 6):
             return self._run("Composing: buffer mode off, keeping the text", lambda g: self._toggle_always_compose())
+        if dots == (2, 3, 4, 7):
+            return self._run("Composing: change the speech mode, like NVDA+S", lambda g: press("NVDA+s"))
         if dots == (2, 3, 4):
             return self._run("Custom braille: send on dot 8 on or off", lambda g: self._toggle_auto_send())
         if dots == (1, 4, 5, 6):
@@ -1169,7 +1271,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             ti = getattr(focus, "treeInterceptor", None)
             browse = ti is not None and not ti.passThrough
             plain = not space and dots and not any(d in (7, 8) for d in dots)
-            if plain and typing and PREFS["alwaysCompose"] and self._mods is None and not _input_help_on():
+            if (plain and typing and PREFS["alwaysCompose"] and self._mods is None and not _input_help_on()
+                    and not is_password_box(focus)):
                 mask = sum(1 << (d - 1) for d in dots)
                 return self._run("Custom braille: start composing with this letter", lambda g: self._open_compose(first=mask))
             if plain and typing and not browse and dots != (6,) and self._mods is None:
