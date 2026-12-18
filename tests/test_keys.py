@@ -58,8 +58,8 @@ print("reverse tests passed")
 assert k.decide((1, 2, 4), True, False, "") == k.FOCUS_MODE
 assert k.finish(["control"], (1, 2, 4), True) is None
 print("focus mode tests passed")
-assert k.decide((7, 8), False, True, "") == "control+backspace"
-assert k.decide((7, 8), False, False, "") == "control+backspace"
+assert k.decide((7, 8), False, True, "") == k.STOP_SPEECH
+assert k.decide((7, 8), False, False, "") == k.STOP_SPEECH
 assert k.decide((1, 2, 3, 4, 5, 6, 7), True, True, "") == "control+backspace"
 print("word backspace tests passed")
 import compose as cm
@@ -107,3 +107,32 @@ print("composing movement tests passed")
 assert k.decide((1, 4, 5, 7), True, False, "") == "windows+d"
 assert k.decide((1, 4, 5), True, False, "") == "delete"
 print("desktop tests passed")
+
+assert k.modifier_start((2, 8), True) == ["alt"]
+assert k.modifier_start((1, 8), True) == ["windows"]
+print("modifier tests passed")
+
+assert k.decide((2, 3, 4, 5, 7), True, False, "") == k.TIME_DATE
+assert k.decide((2, 3, 4, 5), True, False, "") == "alt+tab"
+assert k.TIME_DATE in k.SPECIAL and "T with dot 7" in k.help_html()
+print("time tests passed")
+
+assert k.decide((2, 7), True, True, "") == "control+backspace"
+assert k.decide((2, 7), True, False, "") == "control+backspace"
+assert k.STOP_SPEECH in k.SPECIAL and "stop speech" in k.help_html()
+print("stop speech tests passed")
+
+assert k.finish(["NVDA"], (2,), False) == "NVDA+1"
+assert k.finish(["control"], (3, 5, 6), False) == "control+0"
+assert k.finish(["alt"], (2, 3, 6), False) == "alt+8"
+assert k.finish(["function"], (2,), False) is None
+assert all(1 in c or 4 in c for c in k.LETTERS.values())
+print("number tests passed")
+
+assert k.decide((2, 3, 4, 7), True, True, "") == "NVDA+s"
+assert k.decide((2, 3, 4), True, True, "") == k.AUTO_SEND
+print("speech mode tests passed")
+
+assert k.decide((2, 5, 6, 7), True, False, "") == "alt+f4"
+assert k.decide((2, 5, 6), True, False, "") == "control+f4"
+print("alt f4 tests passed")
